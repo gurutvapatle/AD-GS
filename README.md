@@ -132,8 +132,10 @@ A file "full_logs.json" contains the output.
    ```bash
    # for example 
    # put integer number 0 or 1 or 2 in place of ${gpu_id} in below command
-   bash scripts/run_llff.sh ${gpu_id} dataset/nerf_llff_data/horns output/nerf_llff_data/horns
+   bash scripts/run_llff_ad.sh ${gpu_id} dataset/nerf_llff_data/horns output/nerf_llff_data/horns
    ```
+
+   `run_llff_ad.sh` runs with the same defaults as the paper (edit the variables at the top of the script to change the alternating-densification schedule, loss weights, or thresholds — see [Alternating Densification: Training Options](#alternating-densification-training-options) below). The original `scripts/run_llff.sh` still works identically, with those settings hardcoded instead of exposed.
 
 ### MipNeRF-360
 
@@ -148,8 +150,10 @@ A file "full_logs.json" contains the output.
 
    ```bash
    # for example
-   bash scripts/run_360.sh ${gpu_id} dataset/mipnerf360/bicycle output/mipnerf360/bicycle
+   bash scripts/run_360_ad.sh ${gpu_id} dataset/mipnerf360/bicycle output/mipnerf360/bicycle
    ```
+
+   (see the note on `run_llff_ad.sh` above; `scripts/run_360.sh` still works identically)
 
 ### Tanks & Temples
 
@@ -166,13 +170,54 @@ We refer to [NoPe-NeRF](https://github.com/ActiveVisionLab/nope-nerf/?tab=readme
 
    ```bash
    # for example
-   bash scripts/run_tanks.sh ${gpu_id} dataset/tanksntemples/ballroom output/tanksntemples/ballroom
+   bash scripts/run_tanks_ad.sh ${gpu_id} dataset/tanksntemples/ballroom output/tanksntemples/ballroom
    ```
+
+   (see the note on `run_llff_ad.sh` above; `scripts/run_tanks.sh` still works identically)
 
 ## Customized Dataset
 Similar to Gaussian Splatting, our method can read standard COLMAP format datasets. Please customize your sampling rule in `scenes/dataset_readers.py`, and see how to organize a COLMAP-format dataset from raw RGB images.
 
+## Alternating Densification: Training Options
 
+**Schedule (`N_W` warm-up, then `N_H`/`N_L` cycle)**
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--alt_warmup_iters` | `1500` | `N_W`: iterations trained with photometric loss only, before alternation/regularization kicks in. |
+| `--alt_cycle_len` | `200` | `N_H + N_L`: length of one full high-/low-densification cycle (applied after warm-up). |
+| `--alt_high_dens_iters` | `100` | `N_H`: length of the high-densification part of each cycle; must be `<= --alt_cycle_len`. The rest of the cycle is the low-densification phase. |
+
+**Depth regularization** (edge-aware depth smoothness + depth-range loss, applied only during the low-densification phase)
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--depth_smooth_weight` | `0.01` | Weight of the combined depth regularization term. |
+| `--depth_range_weight` | `0.001` | Weight (`λ_r`) of the depth-range loss inside that term. |
+
+**Per-phase densification thresholds** (gradient threshold `τ_pos` controls splitting/cloning, prune threshold `ε_α` controls pruning)
+
+| Flag | Default | Phase |
+|---|---|---|
+| `--warmup_densify_grad_threshold` / `--warmup_prune_threshold` | `0.0005` / `0.005` | Warm-up |
+| `--low_dens_grad_threshold` / `--low_dens_prune_threshold` | `0.0005` / `0.1` | Low-densification (elevated prune threshold — aggressive pruning) |
+| `--high_dens_grad_threshold` / `--high_dens_prune_threshold` | `0.0002` / `0.005` | High-densification (looser gradient threshold — more splitting/cloning) |
+
+**Dual-field co-regularization** (inherited from CoR-GS, gated to the low-densification phase in AD-GS)
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--gaussiansN` | `1` | Number of Gaussian fields to co-train (`1` or `2`). Use `2` to enable dual-field training. |
+| `--coreg` | off | Enable pseudo-view photometric consistency loss between the two fields. |
+| `--coprune` | off | Enable cross-field point-cloud consistency pruning. |
+| `--coprune_threshold` | `5` | Distance threshold (Open3D registration) for a point to be considered consistent across fields. |
+| `--coprune_interval` | `500` | Run co-pruning every N iterations. |
+
+`--coreg` is off by default in `train.py` itself, but the provided run scripts (`demo.sh`, `run_llff_ad.sh`, `run_tanks_ad.sh`, `run_360_ad.sh`) all pass it explicitly, so it's on in practice for the paper's reported results. `--coprune` stays off unless you add it yourself.
+
+Run `python train.py --help` for the full list, including the underlying 3DGS/CoR-GS options (`--onlyrgb`, `--sample_pseudo_interval`, `--start_sample_pseudo`, `--end_sample_pseudo`, etc.). See also [`scripts/run_llff_ad.sh`](scripts/run_llff_ad.sh), [`scripts/run_tanks_ad.sh`](scripts/run_tanks_ad.sh), and [`scripts/run_360_ad.sh`](scripts/run_360_ad.sh) — editable templates (one per dataset, alongside the original `run_llff.sh`/`run_tanks.sh`/`run_360.sh`) that expose all of these arguments as variables at the top of the script.
+
+> The previous (pre-refactor) version of this file, with the alternating-densification schedule and loss weights hardcoded rather than exposed as flags, is kept at [`train_old.py`](train_old.py) / [`README_old.md`](README_old.md) for reference.
 
 ## Citation
 
